@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PricePulse – Adaptive Dynamic Pricing</title>
+<style>
+:root{--bg:#f4f1ea;--card:#fffdf8;--ink:#14272e;--mut:#5d6f75;--line:#e3ddcf;--acc:#0f4c5c;--hot:#e36414;--ok:#2a9d6f;--bad:#c1403d}
+@media (prefers-color-scheme:dark){:root{--bg:#0d1b20;--card:#13262d;--ink:#eaf1ee;--mut:#9bb0b6;--line:#23404a;--acc:#5fb7c9;--hot:#ff9248;--ok:#52c79a;--bad:#ff7b78}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 "Segoe UI",system-ui,sans-serif}
+h1,h2,h3{font-family:Georgia,"Times New Roman",serif;margin:0 0 .4em}
+header{display:flex;gap:16px;align-items:center;padding:12px 24px;background:var(--acc);color:#fff;flex-wrap:wrap}
+header b{font:700 22px Georgia,serif;margin-right:12px}header b span{color:#ffb77a}
+nav button{background:none;border:0;color:#cfe6eb;padding:8px 12px;cursor:pointer;font-size:15px;border-bottom:2px solid transparent}
+nav button.on{color:#fff;border-color:#ffb77a}.sp{flex:1}
+main{max-width:1280px;margin:0 auto;padding:20px}
+.grid{display:grid;gap:16px}.k{grid-template-columns:repeat(auto-fit,minmax(190px,1fr))}.two{grid-template-columns:repeat(auto-fit,minmax(420px,1fr))}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px;overflow:auto}
+.kpi small{color:var(--mut);text-transform:uppercase;letter-spacing:.06em;font-size:11px}.kpi div{font:700 26px Georgia,serif}
+table{width:100%;border-collapse:collapse;font-size:14px}th,td{padding:7px 8px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}th{color:var(--mut);font-weight:600}
+tr.click{cursor:pointer}tr.click:hover{background:rgba(15,76,92,.08)}
+button.b,label.b{background:var(--acc);color:#fff;border:0;border-radius:7px;padding:8px 14px;cursor:pointer;font-size:14px;display:inline-block}
+button.b.alt{background:var(--hot)}button.b:disabled{opacity:.5}
+input,select{padding:7px 9px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);font-size:14px}
+.pill{padding:2px 9px;border-radius:99px;font-size:12px;color:#fff}.Healthy{background:var(--ok)}.Low{background:var(--bad)}.Over{background:var(--hot)}
+.warn{background:rgba(227,100,20,.12);border-left:4px solid var(--hot);padding:8px 12px;border-radius:4px;margin:10px 0;font-size:13.5px}
+.err{background:rgba(193,64,61,.12);border-left:4px solid var(--bad);padding:8px 12px;border-radius:4px;margin:10px 0}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:8px 0}.up{color:var(--ok)}.dn{color:var(--bad)}
+.login{max-width:340px;margin:12vh auto}.login input{width:100%;margin:6px 0}
+</style></head><body><div id="root"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.3.1/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.3.1/umd/react-dom.production.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/htm@3.1.1/dist/htm.umd.js"></script>
+<script src="/vendor/plotly.min.js"></script>
+<script>
+const {useState,useEffect,useRef,createElement:h}=React; const html=htm.bind(h);
+const money=v=>v==null?'–':'$'+Number(v).toLocaleString(undefined,{maximumFractionDigits:2}); const num=(v,d=0)=>v==null?'–':Number(v).toLocaleString(undefined,{maximumFractionDigits:d});
+const pct=v=>v==null?'–':html`<span class=${v>=0?'up':'dn'}>${v>=0?'+':''}${v.toFixed(1)}%</span>`;
+let TOKEN=sessionStorage.getItem('pp_token')||'';
+async function api(path,opt={},raw=false){
+  const o={...opt,headers:{...(opt.body&&!(opt.body instanceof FormData)?{'Content-Type':'application/json'}:{}),...(TOKEN?{Authorization:'Bearer '+TOKEN}:{})}};
+  let r; try{r=await fetch('/api'+path,o)}catch(e){throw new Error('Cannot reach the API. Start the app with Start PricePulse.bat and open http://127.0.0.1:8000 (not Live Server or this HTML file).')}
+  if(r.status===401&&TOKEN){sessionStorage.removeItem('pp_token');location.reload()}
+  if(!r.ok){let m=r.statusText;try{const j=await r.json();m=typeof j.detail==='string'?j.detail:JSON.stringify(j.detail)}catch(e){}throw new Error(m)}
+  return raw?r.blob():r.json()}
+function Plot({data,layout,height=320}){const ref=useRef();
+  useEffect(()=>{const dark=matchMedia('(prefers-color-scheme:dark)').matches,c=dark?'#eaf1ee':'#14272e';
+    Plotly.react(ref.current,data,{height,margin:{t:30,r:10,b:40,l:50},paper_bgcolor:'rgba(0,0,0,0)',plot_bgcolor:'rgba(0,0,0,0)',font:{color:c},legend:{orientation:'h',y:-.2},...layout},{responsive:true,displaylogo:false})},[data,layout]);
+  return html`<div ref=${ref}/>`}
+const Kpi=({t,v})=>html`<div class="card kpi"><small>${t}</small><div>${v}</div></div>`;
+const Err=({e})=>e?html`<div class="err">${e}</div>`:null;
+const Status=({s})=>html`<span class=${'pill '+s.split(' ')[0]}>${s}</span>`;
+
+function Login({onOk}){const[u,setU]=useState('admin'),[p,setP]=useState(''),[e,setE]=useState('');
+  const go=async()=>{try{const r=await api('/auth/login',{method:'POST',body:JSON.stringify({username:u,password:p})});TOKEN=r.token;sessionStorage.setItem('pp_token',TOKEN);onOk()}catch(x){setE(x.message)}};
+  return html`<div class="card login"><h1>Price<span style=${{color:'var(--hot)'}}>Pulse</span></h1><p style=${{color:'var(--mut)'}}>Adaptive dynamic pricing – admin sign-in</p>
+  <input value=${u} onInput=${x=>setU(x.target.value)} placeholder="Username"/><input type="password" value=${p} onInput=${x=>setP(x.target.value)} onKeyDown=${x=>x.key==='Enter'&&go()} placeholder="Password"/>
+  <${Err} e=${e}/><button class="b" onClick=${go}>Sign in</button></div>`}
+
+function Dashboard({open}){const[d,setD]=useState(null),[e,setE]=useState('');
+  useEffect(()=>{api('/dashboard').then(setD).catch(x=>setE(x.message))},[]);
+  if(e)return html`<${Err} e=${e}/>`; if(!d)return 'Loading…';
+  if(d.empty)return html`<div class="card"><h2>Welcome</h2>No sales data yet. Go to <b>Products & Data</b> to upload a CSV or load the sample dataset.</div>`;
+  const k=d.kpis,P=d.products,R=P.filter(p=>p.recommended_price);
+  return html`<div class="grid">
+   ${!d.model_trained&&html`<div class="warn">Models are not trained yet – go to <b>Models</b> and click “Train models” to see predictions and recommendations.</div>`}
+   <div class="grid k"><${Kpi} t="Total revenue" v=${money(k.total_revenue)}/><${Kpi} t="Total products" v=${k.total_products}/><${Kpi} t="Avg selling price" v=${money(k.avg_selling_price)}/>
+    <${Kpi} t="Predicted demand (30d, units)" v=${num(k.predicted_demand_30d)}/><${Kpi} t="Avg recommended price" v=${money(k.avg_recommended_price)}/></div>
+   <div class="warn">${d.competitor_notice}</div>
+   <div class="grid two"><div class="card"><h3>Revenue trend (monthly)</h3><${Plot} data=${[{x:d.revenue_trend.map(r=>r.month),y:d.revenue_trend.map(r=>r.revenue),type:'scatter',mode:'lines+markers',line:{color:'#0f4c5c',width:3}}]}/></div>
+    <div class="card"><h3>30-day revenue: current vs recommended price</h3><${Plot} data=${[{x:R.map(p=>p.name),y:R.map(p=>p.revenue_30d_current),type:'bar',name:'Current price',marker:{color:'#9bb0b6'}},{x:R.map(p=>p.name),y:R.map(p=>p.revenue_30d_recommended),type:'bar',name:'Recommended',marker:{color:'#e36414'}}]} layout=${{barmode:'group'}}/></div></div>
+   <div class="card"><h3>Inventory status</h3><${Plot} height=${260} data=${[{x:P.map(p=>p.name),y:P.map(p=>p.days_cover),type:'bar',marker:{color:P.map(p=>p.stock_status==='Healthy'?'#2a9d6f':p.stock_status==='Low stock'?'#c1403d':'#e36414')}}]} layout=${{yaxis:{title:'Days of stock cover'}}}/></div>
+   <div class="card"><h3>Product performance & recommendations</h3><table><thead><tr><th>Product</th><th>Category</th><th>Current</th><th>Recommended</th><th>Price Δ</th><th>Demand Δ</th><th>Exp. 30d revenue</th><th>Stock</th><th>Status</th></tr></thead><tbody>
+   ${P.map(p=>html`<tr class="click" onClick=${()=>open(p.id)}><td>${p.name}</td><td>${p.category}</td><td>${money(p.current_price)}</td><td><b>${money(p.recommended_price)}</b></td><td>${pct(p.change_pct)}</td><td>${pct(p.demand_change_pct)}</td><td>${money(p.revenue_30d_recommended)}</td><td>${num(p.stock)} (${p.days_cover}d)</td><td><${Status} s=${p.stock_status}/></td></tr>`)}</tbody></table></div></div>`}
+
+function Products({open}){const[ps,setPs]=useState([]),[m,setM]=useState(''),[e,setE]=useState(''),[f,setF]=useState({name:'',category:'General',cost:'',current_price:'',stock:''});
+  const load=()=>api('/products').then(setPs).catch(x=>setE(x.message)); useEffect(()=>{load()},[]);
+  const run=async fn=>{setE('');setM('');try{await fn();load()}catch(x){setE(x.message)}};
+  const upload=ev=>run(async()=>{const fd=new FormData();fd.append('file',ev.target.files[0]);const r=await api('/upload',{method:'POST',body:fd});setM(`Imported ${r.rows_imported} rows for ${r.products} products (${r.rows_rejected} rejected). Now train the models.`)});
+  const add=()=>run(async()=>{await api('/products',{method:'POST',body:JSON.stringify({...f,cost:+f.cost,current_price:+f.current_price,stock:+f.stock})});setF({name:'',category:'General',cost:'',current_price:'',stock:''})});
+  const S=k=>html`<input style=${{width:k==='name'?170:100}} placeholder=${k} value=${f[k]} onInput=${x=>setF({...f,[k]:x.target.value})}/>`;
+  return html`<div class="grid"><div class="card"><h3>Sales data</h3><p>Required CSV columns: <code>date, product_id, product_name, price, units_sold</code>. Optional: <code>category, cost, competitor_price, competitor_source (real|simulated), inventory</code>.</p>
+   <div class="row"><label class="b">Upload CSV<input type="file" accept=".csv" hidden onChange=${upload}/></label><button class="b alt" onClick=${()=>run(async()=>{const r=await api('/load-sample',{method:'POST'});setM(`Loaded sample: ${r.rows_imported} rows, ${r.products} products (competitor prices are SIMULATED).`)})}>Load sample dataset</button></div>
+   ${m&&html`<div class="warn">${m}</div>`}<${Err} e=${e}/></div>
+   <div class="card"><h3>Products</h3><div class="row">${['name','category','cost','current_price','stock'].map(S)}<button class="b" onClick=${add}>Add product</button></div>
+   <table><thead><tr><th>ID</th><th>Name</th><th>Category</th><th>Cost</th><th>Price</th><th>Stock</th><th></th></tr></thead><tbody>
+   ${ps.map(p=>html`<tr><td>${p.id}</td><td><a href="#" onClick=${x=>{x.preventDefault();open(p.id)}}>${p.name}</a></td><td>${p.category}</td><td>${money(p.cost)}${p.cost_assumed?' *':''}</td><td>${money(p.current_price)}</td><td>${p.stock}</td>
+   <td><button class="b" onClick=${()=>{const v=prompt('New selling price for '+p.name,p.current_price);if(v)run(()=>api('/products/'+p.id,{method:'PUT',body:JSON.stringify({...p,current_price:+v})}))}}>Edit price</button> <button class="b alt" onClick=${()=>confirm('Delete '+p.name+' and its sales?')&&run(()=>api('/products/'+p.id,{method:'DELETE'}))}>Delete</button></td></tr>`)}</tbody></table>
+   <small>* cost was not supplied in the upload and was assumed as 60% of price – edit it for accurate profit figures.</small></div></div>`}
+
+function Product({id}){const[a,setA]=useState(null),[e,setE]=useState(''),[obj,setObj]=useState('revenue'),[chg,setChg]=useState(5),[sim,setSim]=useState(null),[st,setSt]=useState(null),[busy,setBusy]=useState(false);
+  useEffect(()=>{setA(null);setE('');api(`/products/${id}/analysis?objective=${obj}`).then(setA).catch(x=>setE(x.message))},[id,obj]);
+  if(e)return html`<${Err} e=${e}/>`; if(!a)return 'Loading…'; const r=a.recommendation,f=a.forecast,hs=a.history;
+  const runSim=()=>api('/simulate',{method:'POST',body:JSON.stringify({product_id:id,price_change_pct:+chg})}).then(setSim).catch(x=>setE(x.message));
+  const runRL=async()=>{setBusy(true);try{setSt(await api(`/products/${id}/strategies?episodes=3000`,{method:'POST'}))}catch(x){setE(x.message)}setBusy(false)};
+  return html`<div class="grid"><h2>${a.product.name} <small style=${{color:'var(--mut)'}}>${a.product.category}</small></h2>
+   <div class="grid k"><${Kpi} t="Current price" v=${money(r.current_price)}/><${Kpi} t="Recommended price" v=${money(r.recommended_price)}/><${Kpi} t="Expected 30d revenue" v=${money(r.revenue_30d_recommended)}/>
+    <${Kpi} t="Demand change" v=${pct(r.demand_change_pct)}/><${Kpi} t="Est. elasticity" v=${r.elasticity_estimate==null?'–':r.elasticity_estimate.toFixed(2)}/></div>
+   <div class="warn">${a.competitor.notice} · Recommendation limited to ±20% of current price with ≥5% margin over cost; 30-day revenue is capped by stock (${num(a.product.stock)} units).
+    <div class="row">Objective: <select value=${obj} onChange=${x=>setObj(x.target.value)}><option value="revenue">Maximise revenue</option><option value="profit">Maximise profit</option></select></div></div>
+   <div class="grid two"><div class="card"><h3>Price–response curve (ML model)</h3><${Plot} data=${[{x:r.curve.map(c=>c.price),y:r.curve.map(c=>c.revenue_30d),name:'30d revenue',type:'scatter',line:{color:'#e36414'}},{x:r.curve.map(c=>c.price),y:r.curve.map(c=>c.daily_units),name:'Daily units',yaxis:'y2',type:'scatter',line:{color:'#0f4c5c',dash:'dot'}}]} layout=${{xaxis:{title:'Price'},yaxis:{title:'30d revenue'},yaxis2:{overlaying:'y',side:'right',title:'Units/day'},shapes:[{type:'line',x0:r.current_price,x1:r.current_price,yref:'paper',y0:0,y1:1,line:{color:'#888',dash:'dash'}},{type:'line',x0:r.recommended_price,x1:r.recommended_price,yref:'paper',y0:0,y1:1,line:{color:'#2a9d6f'}}]}}/></div>
+   <div class="card"><h3>Sales history & 30-day forecast</h3>${f.error?html`<${Err} e=${f.error}/>`:html`<${Plot} data=${[{x:hs.map(x=>x.date),y:hs.map(x=>x.units_sold),name:'Actual units',type:'scatter',line:{color:'#0f4c5c'}},{x:f.dates,y:f.values,name:'Forecast',type:'scatter',line:{color:'#e36414'}},{x:hs.map(x=>x.date),y:hs.map(x=>x.price),name:'Price',yaxis:'y2',type:'scatter',line:{color:'#9bb0b6',width:1}}]} layout=${{yaxis2:{overlaying:'y',side:'right',title:'Price'}}}/>
+    <small>${f.model}. Holdout (28d): MAE ${f.holdout_metrics.MAE.toFixed(1)}, RMSE ${f.holdout_metrics.RMSE.toFixed(1)}, R² ${f.holdout_metrics.R2.toFixed(2)} vs seasonal-naive MAE ${f.seasonal_naive_MAE.toFixed(1)}. Assumes price stays at current level.</small>`}</div></div>
+   <div class="card"><h3>What-if pricing simulation</h3><div class="row">Price change: <input type="range" min="-30" max="30" value=${chg} onInput=${x=>setChg(x.target.value)}/> <b>${chg}%</b> <button class="b" onClick=${runSim}>Simulate</button></div>
+    ${sim&&html`<table><tbody><tr><td>New price</td><td>${money(sim.new_price)}</td><td>Demand change</td><td>${pct(sim.demand_change_pct)}</td><td>Units/day</td><td>${num(sim.daily_units_current,1)} → ${num(sim.daily_units_new,1)}</td><td>30d revenue</td><td>${money(sim.revenue_30d_current)} → ${money(sim.revenue_30d_new)} (${pct(sim.revenue_change_pct)})</td></tr></tbody></table>${sim.extrapolation_warning&&html`<div class="warn">This price is outside the range seen in history – the estimate is unreliable.</div>`}`}</div>
+   <div class="card"><h3>Pricing strategies & reinforcement-learning agent</h3><p>Compares strategies inside a <b>simulated</b> 30-day environment driven by the trained demand model (stock-limited, Poisson demand noise). A Q-learning agent learns daily price multipliers by stock cover and weekday.</p>
+    <button class="b alt" disabled=${busy} onClick=${runRL}>${busy?'Training agent…':'Train agent & compare'}</button>
+    ${st&&html`<div class="grid two"><div><table><thead><tr><th>Strategy</th><th>Revenue 30d</th><th>Profit 30d</th><th>Avg price</th></tr></thead><tbody>${st.strategies.map(s=>html`<tr><td>${s.strategy}</td><td>${money(s.revenue_30d)}</td><td>${money(s.profit_30d)}</td><td>${money(s.avg_price)}</td></tr>`)}</tbody></table>
+     <p><b>Learned policy:</b> ${st.policy_by_stock_cover.map(p=>`${p.cover} cover → ${money(p.price)}`).join(' · ')}</p><small>${st.note}</small></div>
+     <${Plot} height=${260} data=${[{y:st.learning_curve,type:'scatter',line:{color:'#e36414'}}]} layout=${{title:'Learning curve (avg profit / episode, per 100 episodes)'}}/></div>`}</div></div>`}
+
+function Models(){const[m,setM]=useState(null),[e,setE]=useState(''),[busy,setBusy]=useState(false);
+  const load=()=>api('/model').then(setM).catch(x=>setE(x.message)); useEffect(()=>{load()},[]);
+  const train=async()=>{setBusy(true);setE('');try{setM(await api('/train',{method:'POST'}))}catch(x){setE(x.message)}setBusy(false)};
+  return html`<div class="grid"><div class="card"><h3>Demand models</h3><p>Random Forest and XGBoost predict daily units from price, relative price, competitor price ratio, inventory, seasonality, recent demand and product. Time-based 80/20 split; best model by RMSE is refit on all data.</p>
+   <button class="b" disabled=${busy} onClick=${train}>${busy?'Training… (≈10–60 s)':'Train models'}</button><${Err} e=${e}/></div>
+   ${m&&m.trained&&html`${!m.has_xgboost&&html`<div class="warn">xgboost is not installed in this environment – a scikit-learn HistGradientBoosting model was used in its place. <code>pip install xgboost</code> to enable XGBoost.</div>`}
+   <div class="card"><h3>Evaluation (hold-out period) – best: ${m.best}</h3><table><thead><tr><th>Model</th><th>MAE</th><th>RMSE</th><th>R²</th></tr></thead><tbody>${Object.entries(m.metrics).map(([k,v])=>html`<tr><td>${k}</td><td>${v.MAE.toFixed(2)}</td><td>${v.RMSE.toFixed(2)}</td><td>${v.R2.toFixed(3)}</td></tr>`)}</tbody></table></div>
+   <div class="grid two"><div class="card"><h3>Actual vs predicted demand (all products, per day)</h3><${Plot} data=${['actual',...Object.keys(m.metrics)].map(k=>({x:m.actual_vs_predicted.map(r=>r.date),y:m.actual_vs_predicted.map(r=>r[k]),name:k,type:'scatter',line:{width:k==='actual'?3:1.5}}))}/></div>
+    <div class="card"><h3>Key pricing factors (permutation importance)</h3><${Plot} data=${[{y:m.importance.map(i=>i.feature).reverse(),x:m.importance.map(i=>i.importance).reverse(),type:'bar',orientation:'h',marker:{color:'#0f4c5c'}}]} layout=${{margin:{l:110,t:30,r:10,b:40},xaxis:{title:'Increase in error when shuffled'}}}/></div></div>`}</div>`}
+
+function Reports(){const[e,setE]=useState('');
+  const dl=async k=>{setE('');try{const b=await api('/report/'+k,{},true),a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='pricepulse_report.'+k;a.click()}catch(x){setE(x.message)}};
+  return html`<div class="card"><h3>Reports</h3><p>Product-wise pricing recommendations with expected revenue and inventory status.</p><div class="row"><button class="b" onClick=${()=>dl('pdf')}>Download PDF</button><button class="b alt" onClick=${()=>dl('csv')}>Download CSV</button></div><${Err} e=${e}/></div>`}
+
+function App(){const[auth,setAuth]=useState(!!TOKEN),[tab,setTab]=useState('dash'),[pid,setPid]=useState(null);
+  if(!auth)return html`<${Login} onOk=${()=>setAuth(true)}/>`; const go=t=>{setTab(t)}, open=i=>{setPid(i);setTab('prod')};
+  const T=[['dash','Dashboard'],['data','Products & Data'],['models','Models'],['reports','Reports']];
+  return html`<div><header><b>Price<span>Pulse</span></b><nav>${T.map(([k,l])=>html`<button class=${tab===k?'on':''} onClick=${()=>go(k)}>${l}</button>`)}</nav><span class="sp"/><button class="b alt" onClick=${()=>{sessionStorage.removeItem('pp_token');TOKEN='';setAuth(false)}}>Log out</button></header>
+  <main>${tab==='dash'?html`<${Dashboard} open=${open}/>`:tab==='data'?html`<${Products} open=${open}/>`:tab==='models'?html`<${Models}/>`:tab==='reports'?html`<${Reports}/>`:html`<${Product} id=${pid} key=${pid}/>`}</main></div>`}
+ReactDOM.createRoot(document.getElementById('root')).render(h(App));
+</script></body></html>
